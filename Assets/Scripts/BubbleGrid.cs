@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 public class BubbleGrid : MonoBehaviour
@@ -9,6 +10,7 @@ public class BubbleGrid : MonoBehaviour
 
     public const float BubbleDiameter = 1f;    // With PPU = 39, each bubble equals 1 Unity world unit
     public const float RowHeight = 0.8660254f; // sqrt(3) / 2 for tight hexagonal packing
+    public const float CollisionDiameter = 0.85f; // Slightly smaller than visual size so shots can squeeze through gaps
 
     // Playfield boundaries in world coordinates
     public const float LeftWallX = -10f;       // Total width = 20 units (-10 to +10)
@@ -43,6 +45,11 @@ public class BubbleGrid : MonoBehaviour
         return (row % 2 == 0) ? MaxCols : MaxCols - 1;
     }
 
+    public bool IsValidCell(int row, int col)
+    {
+        return row >= 0 && row < MaxRows && col >= 0 && col < GetColCount(row);
+    }
+
     // Converts (row, col) grid coordinates into Unity world (x, y) position
     public Vector2 GridToWorld(int row, int col)
     {
@@ -55,6 +62,103 @@ public class BubbleGrid : MonoBehaviour
         float y = TopWallY - radius - (row * RowHeight);
 
         return new Vector2(x, y);
+    }
+
+    // Returns up to 6 valid hexagonal neighbor coordinates around (row, col)
+    public List<Vector2Int> GetNeighbors(int row, int col)
+    {
+        List<Vector2Int> neighbors = new List<Vector2Int>(6);
+
+        // Even and odd rows use different diagonal column offsets because odd rows are shifted right
+        int[,] offsets = (row % 2 == 0)
+            ? new int[,] { { 0, -1 }, { 0, 1 }, { -1, -1 }, { -1, 0 }, { 1, -1 }, { 1, 0 } }
+            : new int[,] { { 0, -1 }, { 0, 1 }, { -1, 0 }, { -1, 1 }, { 1, 0 }, { 1, 1 } };
+
+        for (int i = 0; i < 6; i++)
+        {
+            int nRow = row + offsets[i, 0];
+            int nCol = col + offsets[i, 1];
+
+            if (IsValidCell(nRow, nCol))
+                neighbors.Add(new Vector2Int(nRow, nCol));
+        }
+
+        return neighbors;
+    }
+
+    // Fast collision check: only inspects the 3 grid rows closest to worldPos.y
+    public bool HasBubbleCollision(Vector2 worldPos)
+    {
+        float radius = BubbleDiameter * 0.5f;
+        int approxRow = Mathf.RoundToInt((TopWallY - radius - worldPos.y) / RowHeight);
+        float thresholdSqr = CollisionDiameter * CollisionDiameter;
+
+        int minRow = Mathf.Max(0, approxRow - 1);
+        int maxRow = Mathf.Min(MaxRows - 1, approxRow + 1);
+
+        for (int row = minRow; row <= maxRow; row++)
+        {
+            int colCount = GetColCount(row);
+            for (int col = 0; col < colCount; col++)
+            {
+                if (grid[row, col] == null)
+                    continue;
+
+                Vector2 cellPos = GridToWorld(row, col);
+                if ((worldPos - cellPos).sqrMagnitude <= thresholdSqr)
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool HasOccupiedNeighbor(int row, int col)
+    {
+        List<Vector2Int> neighbors = GetNeighbors(row, col);
+        for (int i = 0; i < neighbors.Count; i++)
+        {
+            Vector2Int n = neighbors[i];
+            if (grid[n.x, n.y] != null)
+                return true;
+        }
+
+        return false;
+    }
+
+    // Finds the closest valid empty cell attached to the ceiling or an existing bubble, and spawns a bubble there
+    public Bubble SnapBubble(Vector2 hitPos, int colorIndex)
+    {
+        int bestRow = -1;
+        int bestCol = -1;
+        float bestDistSqr = float.MaxValue;
+
+        for (int row = 0; row < MaxRows; row++)
+        {
+            int colCount = GetColCount(row);
+            for (int col = 0; col < colCount; col++)
+            {
+                if (grid[row, col] != null)
+                    continue;
+
+                // Only allow snapping to the top ceiling row or next to an existing bubble
+                if (row > 0 && !HasOccupiedNeighbor(row, col))
+                    continue;
+
+                float distSqr = (hitPos - GridToWorld(row, col)).sqrMagnitude;
+                if (distSqr < bestDistSqr)
+                {
+                    bestDistSqr = distSqr;
+                    bestRow = row;
+                    bestCol = col;
+                }
+            }
+        }
+
+        if (bestRow == -1)
+            return null;
+
+        return SpawnBubbleAt(bestRow, bestCol, colorIndex);
     }
 
     public void CreateInitialGrid()

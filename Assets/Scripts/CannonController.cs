@@ -14,7 +14,7 @@ public class CannonController : MonoBehaviour
     [Header("Aim & Shoot Settings")]
     [Range(5f, 30f)]
     public float minAimAngle = 8f;      // Prevents shooting horizontally or downward
-    public float aimLineLength = 14f;   // Maximum preview length of the aiming line
+    public float aimLineLength = 18f;   // Maximum preview length of the aiming line
     public float shotSpeed = 20f;       // Travel speed of the fired bubble (units/sec)
 
     private Vector2 aimDirection = Vector2.up;
@@ -64,14 +64,16 @@ public class CannonController : MonoBehaviour
 
         BubbleProjectile projectile = Instantiate(projectilePrefab, transform.position, Quaternion.identity);
         Color bubbleColor = bubbleGrid.colorPalette[currentColorIndex];
-        projectile.Launch(currentColorIndex, bubbleColor, aimDirection, shotSpeed, this);
+        projectile.Launch(currentColorIndex, bubbleColor, aimDirection, shotSpeed, bubbleGrid, this);
     }
 
     public void OnProjectileHit(BubbleProjectile projectile)
     {
-        // Temporary debug log to verify wall bounce detection before Stage 4
-        if (projectile.HasBounced)
-            Debug.Log("Shot hit after a wall bounce! (x1.5 bonus ready)");
+        // Snap the shot bubble into the nearest valid empty hex cell on the grid
+        Bubble placedBubble = bubbleGrid.SnapBubble(projectile.transform.position, projectile.ColorIndex);
+
+        if (placedBubble != null && projectile.HasBounced)
+            Debug.Log($"Bank shot snapped to ({placedBubble.row}, {placedBubble.col})!");
 
         Destroy(projectile.gameObject);
 
@@ -113,10 +115,10 @@ public class CannonController : MonoBehaviour
 
     private void UpdateAimLine()
     {
-        if (aimLine == null || !aimLine.enabled)
+        if (aimLine == null || !aimLine.enabled || bubbleGrid == null)
             return;
 
-        // Use inner wall bounds so the line reflects where the bubble center actually bounces
+        // Step along the aim path using the same bounds and collision check as BubbleProjectile
         float radius = BubbleGrid.BubbleDiameter * 0.5f;
         float minX = BubbleGrid.LeftWallX + radius;
         float maxX = BubbleGrid.RightWallX - radius;
@@ -124,32 +126,48 @@ public class CannonController : MonoBehaviour
 
         Vector2 currentPos = transform.position;
         Vector2 dir = aimDirection;
-        float remainingLength = aimLineLength;
+        float stepSize = 0.2f;
+        float traveled = 0f;
+        int bounces = 0;
 
         List<Vector3> points = new List<Vector3> { currentPos };
 
-        // Draw up to 2 segments: initial path + 1 wall bounce reflection
-        for (int segment = 0; segment < 2; segment++)
+        while (traveled < aimLineLength)
         {
-            float tTop = (maxY - currentPos.y) / dir.y;
-            float tWall = float.MaxValue;
+            currentPos += dir * stepSize;
+            traveled += stepSize;
 
-            if (dir.x > 0.0001f)
-                tWall = (maxX - currentPos.x) / dir.x;
-            else if (dir.x < -0.0001f)
-                tWall = (minX - currentPos.x) / dir.x;
+            // Left wall reflection (max 1 bounce shown on the aim preview)
+            if (currentPos.x <= minX)
+            {
+                currentPos.x = minX;
+                points.Add(currentPos);
+                if (bounces >= 1)
+                    break;
+                dir.x = Mathf.Abs(dir.x);
+                bounces++;
+            }
+            // Right wall reflection
+            else if (currentPos.x >= maxX)
+            {
+                currentPos.x = maxX;
+                points.Add(currentPos);
+                if (bounces >= 1)
+                    break;
+                dir.x = -Mathf.Abs(dir.x);
+                bounces++;
+            }
 
-            float step = Mathf.Min(remainingLength, Mathf.Min(tTop, tWall));
-            currentPos += dir * step;
-            points.Add(currentPos);
-            remainingLength -= step;
-
-            // Reflect horizontally if the segment ended at a side wall
-            if (Mathf.Approximately(step, tWall) && remainingLength > 0.01f)
-                dir.x = -dir.x;
-            else
+            // Stop preview right when hitting the ceiling or a grid bubble
+            if (currentPos.y >= maxY || bubbleGrid.HasBubbleCollision(currentPos))
+            {
+                if (currentPos.y > maxY)
+                    currentPos.y = maxY;
                 break;
+            }
         }
+
+        points.Add(currentPos);
 
         aimLine.positionCount = points.Count;
         aimLine.SetPositions(points.ToArray());
