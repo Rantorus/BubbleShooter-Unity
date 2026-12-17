@@ -1,24 +1,29 @@
+using System;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
 public class BubbleGrid : MonoBehaviour
 {
     // Board dimensions defined in the GDD
-    public const int MaxRows = 17;             // 17 rows (indices 0..16; row 16 is the finish line)
-    public const int MaxCols = 20;             // Even rows hold 20 bubbles, odd rows hold 19
-    public const int StartRows = 9;            // Initial 9 rows (5x20 + 4x19 = 176 bubbles)
+    public const int MaxRows = 17;                // 17 rows (indices 0..16; row 16 is the finish line)
+    public const int MaxCols = 20;                // Even rows hold 20 bubbles, odd rows hold 19
+    public const int StartRows = 9;               // Initial 9 rows (5x20 + 4x19 = 176 bubbles)
 
-    public const float BubbleDiameter = 1f;    // With PPU = 39, each bubble equals 1 Unity world unit
-    public const float RowHeight = 0.8660254f; // sqrt(3) / 2 for tight hexagonal packing
+    public const float BubbleDiameter = 1f;       // With PPU = 39, each bubble equals 1 Unity world unit
+    public const float RowHeight = 0.8660254f;    // sqrt(3) / 2 for tight hexagonal packing
     public const float CollisionDiameter = 0.85f; // Slightly smaller than visual size so shots can squeeze through gaps
 
     // Playfield boundaries in world coordinates
-    public const float LeftWallX = -10f;       // Total width = 20 units (-10 to +10)
+    public const float LeftWallX = -10f;          // Total width = 20 units (-10 to +10)
     public const float RightWallX = 10f;
-    public const float TopWallY = 9f;          // Top ceiling line
+    public const float TopWallY = 9f;             // Top ceiling line
 
     [Header("References")]
     public Bubble bubblePrefab;
+
+    [Header("Animation Settings")]
+    public float popStepDelay = 0.045f;           // Delay between sequential pops in a matched cluster
 
     [Header("Bubble Color Palette")]
     public Color[] colorPalette = new Color[]
@@ -161,6 +166,158 @@ public class BubbleGrid : MonoBehaviour
         return SpawnBubbleAt(bestRow, bestCol, colorIndex);
     }
 
+    // Uses Breadth-First Search (BFS) to find all connected bubbles sharing the same color
+    public List<Bubble> FindConnectedSameColor(int startRow, int startCol)
+    {
+        List<Bubble> matches = new List<Bubble>();
+
+        if (!IsValidCell(startRow, startCol) || grid[startRow, startCol] == null)
+            return matches;
+
+        int targetColor = grid[startRow, startCol].colorIndex;
+        Queue<Vector2Int> queue = new Queue<Vector2Int>();
+        HashSet<Vector2Int> visited = new HashSet<Vector2Int>();
+
+        Vector2Int startCoord = new Vector2Int(startRow, startCol);
+        queue.Enqueue(startCoord);
+        visited.Add(startCoord);
+
+        while (queue.Count > 0)
+        {
+            Vector2Int current = queue.Dequeue();
+            matches.Add(grid[current.x, current.y]);
+
+            List<Vector2Int> neighbors = GetNeighbors(current.x, current.y);
+            for (int i = 0; i < neighbors.Count; i++)
+            {
+                Vector2Int next = neighbors[i];
+                if (visited.Contains(next))
+                    continue;
+
+                Bubble neighborBubble = grid[next.x, next.y];
+                if (neighborBubble != null && neighborBubble.colorIndex == targetColor)
+                {
+                    visited.Add(next);
+                    queue.Enqueue(next);
+                }
+            }
+        }
+
+        return matches;
+    }
+
+    // Uses BFS starting from the top row (row 0) to find all bubbles disconnected from the ceiling
+    public List<Bubble> FindFloatingBubbles()
+    {
+        Queue<Vector2Int> queue = new Queue<Vector2Int>();
+        HashSet<Vector2Int> anchored = new HashSet<Vector2Int>();
+
+        // Seed BFS with every occupied bubble touching the top ceiling row
+        int topColCount = GetColCount(0);
+        for (int col = 0; col < topColCount; col++)
+        {
+            if (grid[0, col] != null)
+            {
+                Vector2Int coord = new Vector2Int(0, col);
+                queue.Enqueue(coord);
+                anchored.Add(coord);
+            }
+        }
+
+        // Traverse through all connected neighbors regardless of color
+        while (queue.Count > 0)
+        {
+            Vector2Int current = queue.Dequeue();
+            List<Vector2Int> neighbors = GetNeighbors(current.x, current.y);
+
+            for (int i = 0; i < neighbors.Count; i++)
+            {
+                Vector2Int next = neighbors[i];
+                if (anchored.Contains(next))
+                    continue;
+
+                if (grid[next.x, next.y] != null)
+                {
+                    anchored.Add(next);
+                    queue.Enqueue(next);
+                }
+            }
+        }
+
+        // Any occupied bubble not reached from row 0 is floating and must fall
+        List<Bubble> floating = new List<Bubble>();
+        for (int row = 0; row < MaxRows; row++)
+        {
+            int colCount = GetColCount(row);
+            for (int col = 0; col < colCount; col++)
+            {
+                if (grid[row, col] != null && !anchored.Contains(new Vector2Int(row, col)))
+                {
+                    floating.Add(grid[row, col]);
+                }
+            }
+        }
+
+        return floating;
+    }
+
+    // Removes bubbles from the logical 2D array immediately (visual destruction is handled by animations)
+    public void ClearFromGrid(List<Bubble> bubbles)
+    {
+        for (int i = 0; i < bubbles.Count; i++)
+        {
+            Bubble bubble = bubbles[i];
+            if (bubble == null)
+                continue;
+
+            grid[bubble.row, bubble.col] = null;
+        }
+    }
+
+    // Resolves matches and floating drops sequentially without freezing the game
+    public IEnumerator ResolveShotRoutine(Bubble placedBubble, Action<int, int> onComplete)
+    {
+        if (placedBubble == null)
+        {
+            onComplete?.Invoke(0, 0);
+            yield break;
+        }
+
+        List<Bubble> matches = FindConnectedSameColor(placedBubble.row, placedBubble.col);
+
+        if (matches.Count < 3)
+        {
+            onComplete?.Invoke(0, 0);
+            yield break;
+        }
+
+        // Update logical grid first so floating detection and future shots see the clean state
+        ClearFromGrid(matches);
+        List<Bubble> floating = FindFloatingBubbles();
+        ClearFromGrid(floating);
+
+        // Pop matched bubbles one by one radiating outward from the impact cell
+        for (int i = 0; i < matches.Count; i++)
+        {
+            matches[i].PlayPopAnimation();
+            yield return new WaitForSeconds(popStepDelay);
+        }
+
+        // Drop all disconnected floating bubbles together
+        if (floating.Count > 0)
+        {
+            for (int i = 0; i < floating.Count; i++)
+            {
+                floating[i].PlayFallAnimation();
+            }
+
+            // Brief pause so the drop registers visually before loading the next shot
+            yield return new WaitForSeconds(0.12f);
+        }
+
+        onComplete?.Invoke(matches.Count, floating.Count);
+    }
+
     public void CreateInitialGrid()
     {
         for (int row = 0; row < StartRows; row++)
@@ -169,7 +326,7 @@ public class BubbleGrid : MonoBehaviour
 
             for (int col = 0; col < colCount; col++)
             {
-                int randomColor = Random.Range(0, colorPalette.Length);
+                int randomColor = UnityEngine.Random.Range(0, colorPalette.Length);
                 SpawnBubbleAt(row, col, randomColor);
             }
         }

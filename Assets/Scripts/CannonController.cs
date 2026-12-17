@@ -69,14 +69,32 @@ public class CannonController : MonoBehaviour
 
     public void OnProjectileHit(BubbleProjectile projectile)
     {
+        bool wasBankShot = projectile.HasBounced;
+
         // Snap the shot bubble into the nearest valid empty hex cell on the grid
         Bubble placedBubble = bubbleGrid.SnapBubble(projectile.transform.position, projectile.ColorIndex);
-
-        if (placedBubble != null && projectile.HasBounced)
-            Debug.Log($"Bank shot snapped to ({placedBubble.row}, {placedBubble.col})!");
-
         Destroy(projectile.gameObject);
 
+        // Run pop and floating-drop animations before allowing the next shot
+        StartCoroutine(bubbleGrid.ResolveShotRoutine(placedBubble, (poppedCount, droppedCount) =>
+        {
+            if (poppedCount > 0)
+            {
+                string bounceNote = wasBankShot ? " | Bank Shot x1.5!" : "";
+                string dropNote = droppedCount > 0 ? $" | Dropped {droppedCount} floating!" : "";
+                Debug.Log($"Popped {poppedCount}{dropNote}{bounceNote}");
+            }
+            else
+            {
+                Debug.Log("No match — missed shot (health loss will be added in Stage 7).");
+            }
+
+            FinishTurn();
+        }));
+    }
+
+    private void FinishTurn()
+    {
         isShooting = false;
         currentBubbleRenderer.enabled = true;
 
