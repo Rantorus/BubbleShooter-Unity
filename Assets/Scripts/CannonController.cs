@@ -5,6 +5,7 @@ using UnityEngine.InputSystem;
 public class CannonController : MonoBehaviour
 {
     [Header("References")]
+    public GameManager gameManager;
     public BubbleGrid bubbleGrid;
     public Transform barrelPivot;
     public SpriteRenderer currentBubbleRenderer;
@@ -24,16 +25,29 @@ public class CannonController : MonoBehaviour
     public Vector2 AimDirection => aimDirection;
     public int CurrentColorIndex => currentColorIndex;
 
-    void Start()
-    {
-        LoadRandomBubble();
-    }
-
     void Update()
     {
+        if (gameManager != null && !gameManager.IsPlaying)
+            return;
+
         UpdateAim();
         UpdateAimLine();
         HandleShootInput();
+    }
+
+    public void ResetCannon()
+    {
+        StopAllCoroutines();
+        isShooting = false;
+        currentBubbleRenderer.enabled = true;
+        SetAimingEnabled(true);
+        LoadRandomBubble();
+    }
+
+    public void SetAimingEnabled(bool enabled)
+    {
+        if (aimLine != null)
+            aimLine.enabled = enabled;
     }
 
     public void LoadRandomBubble()
@@ -58,9 +72,7 @@ public class CannonController : MonoBehaviour
     {
         isShooting = true;
         currentBubbleRenderer.enabled = false;
-
-        if (aimLine != null)
-            aimLine.enabled = false;
+        SetAimingEnabled(false);
 
         BubbleProjectile projectile = Instantiate(projectilePrefab, transform.position, Quaternion.identity);
         Color bubbleColor = bubbleGrid.colorPalette[currentColorIndex];
@@ -75,21 +87,21 @@ public class CannonController : MonoBehaviour
         Bubble placedBubble = bubbleGrid.SnapBubble(projectile.transform.position, projectile.ColorIndex);
         Destroy(projectile.gameObject);
 
-        // Run pop and floating-drop animations before allowing the next shot
+        bool placementFailed = (placedBubble == null);
+
+        // Run pop and floating-drop animations, then notify GameManager of the shot outcome
         StartCoroutine(bubbleGrid.ResolveShotRoutine(placedBubble, (poppedCount, droppedCount) =>
         {
-            if (poppedCount > 0)
+            if (gameManager != null)
             {
-                string bounceNote = wasBankShot ? " | Bank Shot x1.5!" : "";
-                string dropNote = droppedCount > 0 ? $" | Dropped {droppedCount} floating!" : "";
-                Debug.Log($"Popped {poppedCount}{dropNote}{bounceNote}");
-            }
-            else
-            {
-                Debug.Log("No match — missed shot (health loss will be added in Stage 7).");
+                gameManager.OnShotResolved(placementFailed, poppedCount, droppedCount, wasBankShot);
             }
 
-            FinishTurn();
+            // Only reload the cannon if the game is still active
+            if (gameManager == null || gameManager.IsPlaying)
+            {
+                FinishTurn();
+            }
         }));
     }
 
@@ -97,10 +109,7 @@ public class CannonController : MonoBehaviour
     {
         isShooting = false;
         currentBubbleRenderer.enabled = true;
-
-        if (aimLine != null)
-            aimLine.enabled = true;
-
+        SetAimingEnabled(true);
         LoadRandomBubble();
     }
 

@@ -39,11 +39,6 @@ public class BubbleGrid : MonoBehaviour
     // Single source of truth for the board state (null means empty cell)
     private Bubble[,] grid = new Bubble[MaxRows, MaxCols];
 
-    void Start()
-    {
-        CreateInitialGrid();
-    }
-
     // Even rows (0, 2, 4...) have 20 columns; odd rows (1, 3, 5...) have 19
     public int GetColCount(int row)
     {
@@ -316,6 +311,119 @@ public class BubbleGrid : MonoBehaviour
         }
 
         onComplete?.Invoke(matches.Count, floating.Count);
+    }
+
+    // Pushes every existing bubble down by 2 rows (preserving even/odd hex alignment) and spawns 2 new top rows (39 bubbles)
+    public bool PushDownTwoRows()
+    {
+        bool overflowed = false;
+
+        // Any bubble currently in the bottom 2 rows (15 or 16) will be pushed past the finish line
+        for (int row = MaxRows - 2; row < MaxRows; row++)
+        {
+            int colCount = GetColCount(row);
+            for (int col = 0; col < colCount; col++)
+            {
+                if (grid[row, col] != null)
+                {
+                    overflowed = true;
+                    Destroy(grid[row, col].gameObject);
+                    grid[row, col] = null;
+                }
+            }
+        }
+
+        // Shift rows 14 down to 0 into rows 16 down to 2
+        for (int row = MaxRows - 3; row >= 0; row--)
+        {
+            int colCount = GetColCount(row);
+            int targetRow = row + 2;
+
+            for (int col = 0; col < colCount; col++)
+            {
+                Bubble bubble = grid[row, col];
+                grid[targetRow, col] = bubble;
+                grid[row, col] = null;
+
+                if (bubble != null)
+                {
+                    bubble.row = targetRow;
+                    bubble.name = $"Bubble_{targetRow}_{col}";
+                    bubble.transform.position = GridToWorld(targetRow, col);
+                }
+            }
+        }
+
+        // Fill rows 0 (20 bubbles) and 1 (19 bubbles) with fresh random colors
+        for (int row = 0; row < 2; row++)
+        {
+            int colCount = GetColCount(row);
+            for (int col = 0; col < colCount; col++)
+            {
+                int randomColor = UnityEngine.Random.Range(0, colorPalette.Length);
+                SpawnBubbleAt(row, col, randomColor);
+            }
+        }
+
+        return overflowed;
+    }
+
+    // Returns true if any bubble occupies the 17th row (index 16 = finish line)
+    public bool HasBubbleAtFinishLine()
+    {
+        int finishRow = MaxRows - 1;
+        int colCount = GetColCount(finishRow);
+
+        for (int col = 0; col < colCount; col++)
+        {
+            if (grid[finishRow, col] != null)
+                return true;
+        }
+
+        return false;
+    }
+
+    public int GetRemainingBubbleCount()
+    {
+        int count = 0;
+        for (int row = 0; row < MaxRows; row++)
+        {
+            int colCount = GetColCount(row);
+            for (int col = 0; col < colCount; col++)
+            {
+                if (grid[row, col] != null)
+                    count++;
+            }
+        }
+
+        return count;
+    }
+
+    public void ClearAllBubbles()
+    {
+        StopAllCoroutines();
+
+        // Clear references in the logical 2D array
+        for (int row = 0; row < MaxRows; row++)
+        {
+            int colCount = GetColCount(row);
+            for (int col = 0; col < colCount; col++)
+            {
+                grid[row, col] = null;
+            }
+        }
+
+        // Destroy every child bubble object (including any mid-pop or mid-fall bubbles)
+        for (int i = transform.childCount - 1; i >= 0; i--)
+        {
+            Destroy(transform.GetChild(i).gameObject);
+        }
+    }
+
+    public void ResetBoard()
+    {
+        ClearAllBubbles();
+        CreateInitialGrid();
     }
 
     public void CreateInitialGrid()
