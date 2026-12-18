@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -11,6 +12,7 @@ public enum GameState
 public class GameManager : MonoBehaviour
 {
     public const int MaxHealth = 5;
+    private const string HighScoreKey = "BubbleShooter_HighScore";
 
     [Header("References")]
     public BubbleGrid bubbleGrid;
@@ -18,8 +20,24 @@ public class GameManager : MonoBehaviour
 
     public GameState CurrentState { get; private set; } = GameState.Playing;
     public int Health { get; private set; } = MaxHealth;
+    public int Score { get; private set; }
+    public int HighScore { get; private set; }
+    public float ComboMultiplier { get; private set; } = 1.0f;
+    public string LastShotFeedback { get; private set; } = "";
 
     public bool IsPlaying => CurrentState == GameState.Playing;
+
+    // Observer events: UI scripts subscribe to these instead of polling every frame
+    public event Action OnStatsChanged;
+    public event Action<GameState> OnGameStateChanged;
+
+    private int comboStreak;
+
+    void Awake()
+    {
+        // Load saved high score from disk
+        HighScore = PlayerPrefs.GetInt(HighScoreKey, 0);
+    }
 
     void Start()
     {
@@ -43,11 +61,16 @@ public class GameManager : MonoBehaviour
     {
         CurrentState = GameState.Playing;
         Health = MaxHealth;
+        Score = 0;
+        comboStreak = 0;
+        ComboMultiplier = 1.0f;
+        LastShotFeedback = "";
 
         bubbleGrid.ResetBoard();
         cannonController.ResetCannon();
 
-        Debug.Log($"New game started! Health: {Health}/{MaxHealth}");
+        OnStatsChanged?.Invoke();
+        OnGameStateChanged?.Invoke(CurrentState);
     }
 
     // Called by CannonController after a shot's snap, pop, and floating drop finish
@@ -56,7 +79,6 @@ public class GameManager : MonoBehaviour
         if (!IsPlaying)
             return;
 
-        // If no empty cell above the finish line was available, the board overflowed
         if (placementFailed)
         {
             TriggerLose();
@@ -65,35 +87,54 @@ public class GameManager : MonoBehaviour
 
         if (poppedCount > 0)
         {
-            string dropNote = droppedCount > 0 ? $" | Dropped: {droppedCount}" : "";
-            string bounceNote = wasBankShot ? " | Bank Shot x1.5!" : "";
-            Debug.Log($"Hit! Popped: {poppedCount}{dropNote}{bounceNote} | Health: {Health}/{MaxHealth}");
+            // Increase consecutive hit streak: 1.0 -> 1.5 -> 2.0 -> 2.5 -> 3.0 (max)
+            comboStreak++;
+            ComboMultiplier = Mathf.Min(3.0f, 1.0f + (comboStreak - 1) * 0.5f);
 
-            // Win check: all bubbles cleared from the board
+            int baseScore = (poppedCount * 10) + (droppedCount * 15);
+            float bounceMultiplier = wasBankShot ? 1.5f : 1.0f;
+            int bigDropBonus = (droppedCount >= 5) ? 50 : 0;
+
+            int shotScore = Mathf.RoundToInt(baseScore * ComboMultiplier * bounceMultiplier) + bigDropBonus;
+            AddScore(shotScore);
+
+            LastShotFeedback = BuildShotFeedback(shotScore, wasBankShot, bigDropBonus > 0);
+            OnStatsChanged?.Invoke();
+
+            // Win check: all bubbles cleared from the board (+500 bonus)
             if (bubbleGrid.GetRemainingBubbleCount() == 0)
             {
+                AddScore(500);
+                LastShotFeedback = "BOARD CLEARED!\n+500 BONUS";
+                OnStatsChanged?.Invoke();
                 TriggerWin();
                 return;
             }
         }
         else
         {
-            // Missed shot: lose 1 health
+            // Missed shot: reset combo and lose 1 health
+            comboStreak = 0;
+            ComboMultiplier = 1.0f;
             Health--;
-            Debug.Log($"Miss! Health: {Health}/{MaxHealth}");
+            LastShotFeedback = "MISS! -1 HEALTH";
 
-            // When health reaches 0, push the grid down 2 rows and refill health to 5
             if (Health <= 0)
             {
                 bool overflowed = bubbleGrid.PushDownTwoRows();
                 Health = MaxHealth;
-                Debug.Log($"Health depleted! Pushed board down 2 rows. Health reset to {Health}/{MaxHealth}");
+                LastShotFeedback = "ROWS PUSHED DOWN!";
+                OnStatsChanged?.Invoke();
 
                 if (overflowed)
                 {
                     TriggerLose();
                     return;
                 }
+            }
+            else
+            {
+                OnStatsChanged?.Invoke();
             }
         }
 
@@ -104,17 +145,39 @@ public class GameManager : MonoBehaviour
         }
     }
 
+    private void AddScore(int amount)
+    {
+        Score += amount;
+
+        if (Score > HighScore)
+        {
+            HighScore = Score;
+            PlayerPrefs.SetInt(HighScoreKey, HighScore);
+            PlayerPrefs.Save();
+        }
+    }
+
+    private string BuildShotFeedback(int shotScore, bool wasBankShot, bool hadBigDrop)
+    {
+        string text = $"+{shotScore}";
+        if (wasBankShot)
+            text += "\nBANK SHOT x1.5!";
+        if (hadBigDrop)
+            text += "\nBIG DROP +50!";
+        return text;
+    }
+
     private void TriggerWin()
     {
         CurrentState = GameState.Won;
         cannonController.SetAimingEnabled(false);
-        Debug.Log("YOU WIN! All bubbles cleared! Press [Enter] to play again.");
+        OnGameStateChanged?.Invoke(CurrentState);
     }
 
     private void TriggerLose()
     {
         CurrentState = GameState.Lost;
         cannonController.SetAimingEnabled(false);
-        Debug.Log("GAME OVER! A bubble reached the finish line. Press [Enter] to play again.");
+        OnGameStateChanged?.Invoke(CurrentState);
     }
 }
