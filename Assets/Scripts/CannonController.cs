@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -9,6 +10,7 @@ public class CannonController : MonoBehaviour
     public BubbleGrid bubbleGrid;
     public Transform barrelPivot;
     public SpriteRenderer currentBubbleRenderer;
+    public SpriteRenderer nextBubbleRenderer;
     public LineRenderer aimLine;
     public BubbleProjectile projectilePrefab;
 
@@ -17,13 +19,29 @@ public class CannonController : MonoBehaviour
     public float minAimAngle = 8f;      // Prevents shooting horizontally or downward
     public float aimLineLength = 18f;   // Maximum preview length of the aiming line
     public float shotSpeed = 20f;       // Travel speed of the fired bubble (units/sec)
+    public float swapDuration = 0.12f;  // Duration of the visual swap animation
 
     private Vector2 aimDirection = Vector2.up;
     private int currentColorIndex;
+    private int nextColorIndex;
     private bool isShooting;
+    private bool isSwapping;
+
+    private Vector3 currentBubbleRestScale = Vector3.one;
+    private Vector3 nextBubbleRestScale = new Vector3(0.78f, 0.78f, 1f);
 
     public Vector2 AimDirection => aimDirection;
     public int CurrentColorIndex => currentColorIndex;
+    public int NextColorIndex => nextColorIndex;
+
+    void Awake()
+    {
+        // Remember the Inspector scales so animations always restore exact resting sizes
+        if (currentBubbleRenderer != null)
+            currentBubbleRestScale = currentBubbleRenderer.transform.localScale;
+        if (nextBubbleRenderer != null)
+            nextBubbleRestScale = nextBubbleRenderer.transform.localScale;
+    }
 
     void Update()
     {
@@ -32,6 +50,7 @@ public class CannonController : MonoBehaviour
 
         UpdateAim();
         UpdateAimLine();
+        HandleSwapInput();
         HandleShootInput();
     }
 
@@ -39,9 +58,22 @@ public class CannonController : MonoBehaviour
     {
         StopAllCoroutines();
         isShooting = false;
+        isSwapping = false;
+
+        if (barrelPivot != null)
+            barrelPivot.localScale = Vector3.one;
+
+        ResetBubbleTransforms();
+
         currentBubbleRenderer.enabled = true;
+        if (nextBubbleRenderer != null)
+            nextBubbleRenderer.enabled = true;
+
         SetAimingEnabled(true);
-        LoadRandomBubble();
+
+        currentColorIndex = bubbleGrid.GetRandomActiveColorIndex();
+        nextColorIndex = bubbleGrid.GetRandomActiveColorIndex();
+        UpdateBubbleVisuals();
     }
 
     public void SetAimingEnabled(bool enabled)
@@ -50,15 +82,91 @@ public class CannonController : MonoBehaviour
             aimLine.enabled = enabled;
     }
 
-    public void LoadRandomBubble()
+    private void UpdateBubbleVisuals()
     {
-        currentColorIndex = Random.Range(0, bubbleGrid.colorPalette.Length);
-        currentBubbleRenderer.color = bubbleGrid.colorPalette[currentColorIndex];
+        if (currentBubbleRenderer != null)
+            currentBubbleRenderer.color = bubbleGrid.colorPalette[currentColorIndex];
+
+        if (nextBubbleRenderer != null)
+            nextBubbleRenderer.color = bubbleGrid.colorPalette[nextColorIndex];
+    }
+
+    private void ResetBubbleTransforms()
+    {
+        if (currentBubbleRenderer != null)
+        {
+            currentBubbleRenderer.transform.localPosition = Vector3.zero;
+            currentBubbleRenderer.transform.localScale = currentBubbleRestScale;
+        }
+
+        if (nextBubbleRenderer != null)
+        {
+            nextBubbleRenderer.transform.localPosition = Vector3.zero;
+            nextBubbleRenderer.transform.localScale = nextBubbleRestScale;
+        }
+    }
+
+    private void AdvanceBubbleQueue()
+    {
+        currentColorIndex = nextColorIndex;
+        nextColorIndex = bubbleGrid.GetRandomActiveColorIndex();
+        UpdateBubbleVisuals();
+    }
+
+    private void HandleSwapInput()
+    {
+        if (isShooting || isSwapping || Keyboard.current == null)
+            return;
+
+        if (Keyboard.current.spaceKey.wasPressedThisFrame)
+        {
+            StartCoroutine(SwapRoutine());
+        }
+    }
+
+    private IEnumerator SwapRoutine()
+    {
+        isSwapping = true;
+
+        // Swap the logical color indices immediately
+        int temp = currentColorIndex;
+        currentColorIndex = nextColorIndex;
+        nextColorIndex = temp;
+        UpdateBubbleVisuals();
+
+        // Visually slide both bubbles between the cannon and the left holder tray
+        if (currentBubbleRenderer != null && nextBubbleRenderer != null)
+        {
+            Vector3 currentRestWorld = currentBubbleRenderer.transform.parent.position;
+            Vector3 nextRestWorld = nextBubbleRenderer.transform.parent.position;
+
+            float elapsed = 0f;
+            while (elapsed < swapDuration)
+            {
+                elapsed += Time.deltaTime;
+                float t = Mathf.Clamp01(elapsed / swapDuration);
+                float smoothT = Mathf.SmoothStep(0f, 1f, t);
+
+                // The newly loaded current bubble travels from the holder to the cannon
+                currentBubbleRenderer.transform.position = Vector3.Lerp(nextRestWorld, currentRestWorld, smoothT);
+                currentBubbleRenderer.transform.localScale = Vector3.Lerp(nextBubbleRestScale, currentBubbleRestScale, smoothT);
+
+                // The old current bubble travels from the cannon to the holder
+                nextBubbleRenderer.transform.position = Vector3.Lerp(currentRestWorld, nextRestWorld, smoothT);
+                nextBubbleRenderer.transform.localScale = Vector3.Lerp(currentBubbleRestScale, nextBubbleRestScale, smoothT);
+
+                yield return null;
+            }
+
+            ResetBubbleTransforms();
+        }
+
+        isSwapping = false;
     }
 
     private void HandleShootInput()
     {
-        if (isShooting || Mouse.current == null)
+        if (isShooting || isSwapping || Mouse.current == null)
             return;
 
         // Fire when the left mouse button is pressed and no bubble is currently in flight
@@ -74,9 +182,30 @@ public class CannonController : MonoBehaviour
         currentBubbleRenderer.enabled = false;
         SetAimingEnabled(false);
 
+        if (barrelPivot != null)
+            StartCoroutine(BarrelRecoilRoutine());
+
         BubbleProjectile projectile = Instantiate(projectilePrefab, transform.position, Quaternion.identity);
         Color bubbleColor = bubbleGrid.colorPalette[currentColorIndex];
         projectile.Launch(currentColorIndex, bubbleColor, aimDirection, shotSpeed, bubbleGrid, this);
+    }
+
+    // Playful squash-and-stretch recoil animation when the cannon fires
+    private IEnumerator BarrelRecoilRoutine()
+    {
+        Vector3 squashed = new Vector3(1.16f, 0.82f, 1f);
+        barrelPivot.localScale = squashed;
+
+        float duration = 0.1f;
+        float elapsed = 0f;
+        while (elapsed < duration)
+        {
+            elapsed += Time.deltaTime;
+            barrelPivot.localScale = Vector3.Lerp(squashed, Vector3.one, elapsed / duration);
+            yield return null;
+        }
+
+        barrelPivot.localScale = Vector3.one;
     }
 
     public void OnProjectileHit(BubbleProjectile projectile)
@@ -97,7 +226,7 @@ public class CannonController : MonoBehaviour
                 gameManager.OnShotResolved(placementFailed, poppedCount, droppedCount, wasBankShot);
             }
 
-            // Only reload the cannon if the game is still active
+            // Only advance and reload the cannon if the game is still active
             if (gameManager == null || gameManager.IsPlaying)
             {
                 FinishTurn();
@@ -110,7 +239,7 @@ public class CannonController : MonoBehaviour
         isShooting = false;
         currentBubbleRenderer.enabled = true;
         SetAimingEnabled(true);
-        LoadRandomBubble();
+        AdvanceBubbleQueue();
     }
 
     private void UpdateAim()

@@ -399,6 +399,28 @@ public class BubbleGrid : MonoBehaviour
         return count;
     }
 
+    // Picks a random color from colors currently present on the board so cleared colors stop spawning
+    public int GetRandomActiveColorIndex()
+    {
+        HashSet<int> activeColors = new HashSet<int>();
+
+        for (int row = 0; row < MaxRows; row++)
+        {
+            int colCount = GetColCount(row);
+            for (int col = 0; col < colCount; col++)
+            {
+                if (grid[row, col] != null)
+                    activeColors.Add(grid[row, col].colorIndex);
+            }
+        }
+
+        if (activeColors.Count == 0)
+            return UnityEngine.Random.Range(0, colorPalette.Length);
+
+        List<int> colorList = new List<int>(activeColors);
+        return colorList[UnityEngine.Random.Range(0, colorList.Count)];
+    }
+
     public void ClearAllBubbles()
     {
         StopAllCoroutines();
