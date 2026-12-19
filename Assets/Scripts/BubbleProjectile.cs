@@ -4,6 +4,7 @@ public class BubbleProjectile : MonoBehaviour
 {
     public int ColorIndex { get; private set; }
     public bool HasBounced { get; private set; }
+    public bool IsBomb { get; private set; }
 
     private SpriteRenderer spriteRenderer;
     private BubbleGrid bubbleGrid;
@@ -17,10 +18,11 @@ public class BubbleProjectile : MonoBehaviour
         spriteRenderer = GetComponent<SpriteRenderer>();
     }
 
-    public void Launch(int colorIndex, Color visualColor, Vector2 startDirection, float moveSpeed, BubbleGrid grid, CannonController cannon)
+    public void Launch(int colorIndex, Color visualColor, Vector2 startDirection, float moveSpeed, BubbleGrid grid, CannonController cannon, bool isBomb = false)
     {
         ColorIndex = colorIndex;
         HasBounced = false;
+        IsBomb = isBomb;
         spriteRenderer.color = visualColor;
         direction = startDirection.normalized;
         speed = moveSpeed;

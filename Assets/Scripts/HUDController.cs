@@ -12,6 +12,12 @@ public class HUDController : MonoBehaviour
     public Color activeHealthColor = new Color32(235, 77, 75, 255);
     public Color emptyHealthColor = new Color32(75, 85, 100, 150);
 
+    [Header("Left Panel - Jokers")]
+    public Button freezeButton;
+    public TMP_Text freezeButtonText;
+    public Button bombButton;
+    public TMP_Text bombButtonText;
+
     [Header("Right Panel - Score & Combo")]
     public TMP_Text scoreText;
     public TMP_Text highScoreText;
@@ -30,6 +36,12 @@ public class HUDController : MonoBehaviour
             gameManager.OnStatsChanged += RefreshHUD;
             gameManager.OnGameStateChanged += HandleGameStateChanged;
         }
+
+        if (freezeButton != null)
+            freezeButton.onClick.AddListener(OnFreezeClicked);
+
+        if (bombButton != null)
+            bombButton.onClick.AddListener(OnBombClicked);
     }
 
     void OnDisable()
@@ -39,6 +51,12 @@ public class HUDController : MonoBehaviour
             gameManager.OnStatsChanged -= RefreshHUD;
             gameManager.OnGameStateChanged -= HandleGameStateChanged;
         }
+
+        if (freezeButton != null)
+            freezeButton.onClick.RemoveListener(OnFreezeClicked);
+
+        if (bombButton != null)
+            bombButton.onClick.RemoveListener(OnBombClicked);
     }
 
     void Start()
@@ -46,6 +64,18 @@ public class HUDController : MonoBehaviour
         RefreshHUD();
         if (gameManager != null)
             HandleGameStateChanged(gameManager.CurrentState);
+    }
+
+    private void OnFreezeClicked()
+    {
+        if (gameManager != null)
+            gameManager.UseFreezeJoker();
+    }
+
+    private void OnBombClicked()
+    {
+        if (gameManager != null)
+            gameManager.UseBombJoker();
     }
 
     private void RefreshHUD()
@@ -61,6 +91,30 @@ public class HUDController : MonoBehaviour
                 if (healthPips[i] != null)
                     healthPips[i].color = (i < gameManager.Health) ? activeHealthColor : emptyHealthColor;
             }
+        }
+
+        // Update Freeze Joker button state and charge text
+        if (freezeButton != null)
+            freezeButton.interactable = gameManager.CanUseFreeze;
+
+        if (freezeButtonText != null)
+        {
+            string progress = (gameManager.FreezeCharges >= GameManager.MaxJokerCharges)
+                ? "MAX"
+                : $"{gameManager.FreezeProgress} / {gameManager.freezeChargeCost}";
+            freezeButtonText.text = $"FREEZE ({gameManager.FreezeCharges}/{GameManager.MaxJokerCharges})\n{progress}";
+        }
+
+        // Update Bomb Bubble Joker button state and charge text
+        if (bombButton != null)
+            bombButton.interactable = gameManager.CanUseBomb;
+
+        if (bombButtonText != null)
+        {
+            string progress = (gameManager.BombCharges >= GameManager.MaxJokerCharges)
+                ? "MAX"
+                : $"{gameManager.BombProgress} / {gameManager.bombChargeCost}";
+            bombButtonText.text = $"BOMB ({gameManager.BombCharges}/{GameManager.MaxJokerCharges})\n{progress}";
         }
 
         if (scoreText != null)

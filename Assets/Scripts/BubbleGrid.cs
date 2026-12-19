@@ -22,8 +22,9 @@ public class BubbleGrid : MonoBehaviour
     [Header("References")]
     public Bubble bubblePrefab;
 
-    [Header("Animation Settings")]
+    [Header("Animation & Joker Settings")]
     public float popStepDelay = 0.045f;           // Delay between sequential pops in a matched cluster
+    public float bombExplosionRadius = 2.2f;      // Blast radius (~2 bubbles wide) for the Bomb Bubble joker
 
     [Header("Bubble Color Palette")]
     public Color[] colorPalette = new Color[]
@@ -311,6 +312,58 @@ public class BubbleGrid : MonoBehaviour
         }
 
         onComplete?.Invoke(matches.Count, floating.Count);
+    }
+
+    // Explodes all bubbles within bombExplosionRadius of impactPos regardless of color, then drops floating bubbles
+    public IEnumerator ResolveBombRoutine(Vector2 impactPos, Action<int, int> onComplete)
+    {
+        float radiusSqr = bombExplosionRadius * bombExplosionRadius;
+        List<Bubble> blasted = new List<Bubble>();
+
+        for (int row = 0; row < MaxRows; row++)
+        {
+            int colCount = GetColCount(row);
+            for (int col = 0; col < colCount; col++)
+            {
+                Bubble bubble = grid[row, col];
+                if (bubble == null)
+                    continue;
+
+                Vector2 cellPos = GridToWorld(row, col);
+                if ((cellPos - impactPos).sqrMagnitude <= radiusSqr)
+                    blasted.Add(bubble);
+            }
+        }
+
+        if (blasted.Count == 0)
+        {
+            onComplete?.Invoke(0, 0);
+            yield break;
+        }
+
+        // Update logical grid first, then detect disconnected floating bubbles
+        ClearFromGrid(blasted);
+        List<Bubble> floating = FindFloatingBubbles();
+        ClearFromGrid(floating);
+
+        // Rapid burst pop for all blasted bubbles
+        for (int i = 0; i < blasted.Count; i++)
+        {
+            blasted[i].PlayPopAnimation();
+            yield return new WaitForSeconds(0.02f);
+        }
+
+        if (floating.Count > 0)
+        {
+            for (int i = 0; i < floating.Count; i++)
+            {
+                floating[i].PlayFallAnimation();
+            }
+
+            yield return new WaitForSeconds(0.12f);
+        }
+
+        onComplete?.Invoke(blasted.Count, floating.Count);
     }
 
     // Pushes every existing bubble down by 2 rows (preserving even/odd hex alignment) and spawns 2 new top rows (39 bubbles)
